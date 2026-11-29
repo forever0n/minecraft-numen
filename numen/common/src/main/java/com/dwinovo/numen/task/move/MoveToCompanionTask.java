@@ -145,7 +145,10 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
             sail();
             return;
         }
-        nav = Trip.to(player, destination.goal(), Walking.spec(player.level()), destination.toward());
+        // 只有替挖掘、建造这类本来就改地形的活走过去的一趟才可挖可搭;模型直接叫的赶路、替不改地形的活走过去的一趟,
+        // 都按服主的赶路开关(不顺手挖、不垫)
+        nav = Trip.to(player, destination.goal(),
+                r.alters ? Walking.spec(player.level()) : Walking.travel(player.level()), destination.toward());
         if (r.travel != Travel.WALK) {
             nav.travelling(r.travel, admission);
         }

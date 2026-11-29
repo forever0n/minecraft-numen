@@ -58,6 +58,12 @@ import java.util.Optional;
  */
 public final class BuildCompanionTask extends AbstractCompanionTask<BuildTaskRecord, BuildCompanionTask.Placed> {
 
+    /** 这件活本来就改地形:替自己走过去的那一趟照旧可挖可搭。 */
+    @Override
+    protected boolean walksAlterTerrain() {
+        return true;
+    }
+
     /** CONSENT:开工前整批问主人;WALK:走到够得着剩下的格的地方;WORK:施工。 */
     private enum Phase { CONSENT, WALK, WORK }
 

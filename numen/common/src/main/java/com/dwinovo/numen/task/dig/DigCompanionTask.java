@@ -58,6 +58,12 @@ import java.util.Set;
  */
 public final class DigCompanionTask extends AbstractCompanionTask<DigTaskRecord, DigCompanionTask.Dug> {
 
+    /** 这件活本来就改地形:替自己走过去的那一趟照旧可挖可搭。 */
+    @Override
+    protected boolean walksAlterTerrain() {
+        return true;
+    }
+
     /**
      * 同一格连续这么多刻拉不出射线,就记进 {@link #unworkable}:站位说够得着,可射线始终成不了(挡在中间的挖不得、瞄准量化)。
      * 没有这条,挖掘会永远等一个不会来的射线。

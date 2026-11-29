@@ -102,7 +102,7 @@ final class Allowance {
 
     /** 从身体脚下搜的时限:首段的。 */
     Deadline first() {
-        return new Deadline(clock, FIRST_NANOS);
+        return new Deadline(clock, com.dwinovo.numen.pathing.api.SearchTuning.firstNanos());
     }
 
     /**
@@ -110,7 +110,8 @@ final class Allowance {
      */
     Deadline next(double aheadTicks) {
         long walking = (long) (aheadTicks * TICK_NANOS) - MARGIN_NANOS;
-        return new Deadline(clock, Math.max(FIRST_NANOS, Math.min(NEXT_MAX_NANOS, walking)));
+        long first = com.dwinovo.numen.pathing.api.SearchTuning.firstNanos();
+        return new Deadline(clock, Math.max(first, Math.min(Math.max(first, NEXT_MAX_NANOS), walking)));
     }
 
     /** 下一次搜索最多展开几个节点:一次的上限,和总预算还剩的,取小的。 */

@@ -21,24 +21,31 @@ public final class MoveToTaskRecord extends TaskRecord<Walked> {
     public final Travel travel;
     /** 坐在船上可以驾船过去;不可以(动手的活替自己走路)就只走路,坐着任何载具都要先下来。 */
     public final boolean sailing;
+    /**
+     * 这一趟路上许不许顺手挖、垫:只有替挖掘、建造这类本来就改地形的活走过去的那一趟才许。模型直接叫的赶路、替开箱子点方块
+     * 这类不改地形的活走过去的一趟,都按服主的赶路开关({@code Walking.travel})。
+     */
+    public final boolean alters;
 
     public MoveToTaskRecord(ServerCall source, Arrival arrival, Travel travel) {
         super(source, source.her().level().getGameTime() + BUDGET_TICKS);
         this.arrival = arrival;
         this.travel = travel;
         this.sailing = true;
+        this.alters = false;
     }
 
-    private MoveToTaskRecord(TaskRecord<?> parent, long now, Arrival arrival) {
+    private MoveToTaskRecord(TaskRecord<?> parent, long now, Arrival arrival, boolean alters) {
         super(parent.getToolName(), parent.getToolCallId(), now + BUDGET_TICKS);
         this.arrival = arrival;
         this.travel = Travel.WALK;
         this.sailing = false;
+        this.alters = alters;
     }
 
     /** {@code parent} 这件活够不着时替自己走过去的一趟:挂在它名下,只走路。 */
-    public static MoveToTaskRecord errand(TaskRecord<?> parent, long now, Arrival arrival) {
-        return new MoveToTaskRecord(parent, now, arrival);
+    public static MoveToTaskRecord errand(TaskRecord<?> parent, long now, Arrival arrival, boolean alters) {
+        return new MoveToTaskRecord(parent, now, arrival, alters);
     }
 
     /**

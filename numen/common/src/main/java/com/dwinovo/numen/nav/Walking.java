@@ -30,4 +30,17 @@ public final class Walking {
                 .positions(PositionCosts.builder().forbid(PositionCosts.Use.DIG, placed::isBuilt).build())
                 .build();
     }
+
+    /**
+     * 赶路的规格:模型直接叫的 {@code numen.move.walk}、{@code away}、{@code follow}。在 {@link #spec} 之上按服主的开关
+     * ({@link WalkingConfig})收紧:不许挖、不许放时这一趟只走现成的路,走不通以"要改地形才有路"收场。动手的活替自己走过去的
+     * 那一趟不用这一份。
+     */
+    public static RouteSpec travel(ServerLevel level) {
+        RouteSpec spec = spec(level);
+        boolean dig = WalkingConfig.travelDig();
+        boolean place = WalkingConfig.travelPlace();
+        // 涉水的罚分也按服主的开关:赶路时水里每走一格另加这么多刻,让搜索更早去试岸上的路
+        return spec.edit().dig(dig).place(place).wadePenalty(WalkingConfig.travelWadePenalty()).build();
+    }
 }

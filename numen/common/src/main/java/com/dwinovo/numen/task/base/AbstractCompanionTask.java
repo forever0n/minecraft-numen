@@ -112,6 +112,12 @@ public abstract class AbstractCompanionTask<R extends TaskRecord<V>, V>
 
     /** 身体真在干活的刻数,见 {@link #workTicks()}。 */
     private long workTicks;
+    /** 在同一处等搜索最多这么多秒(真实时间),见 {@link #searchStalled}。 */
+    private static final long SEARCH_WAIT_CAP_SECONDS = 30;
+    /** 等搜索的账:在哪儿开始等的、累计等了多久、上一刻是什么时候。 */
+    private Vec3 searchWaitAt;
+    private long searchWaitNanos;
+    private long searchWaitSeen = System.nanoTime();
     /** 这一刻任务说它在等一次后台搜索({@link #awaitSearch});每刻开头清掉。 */
     private boolean awaitingSearch;
 
@@ -189,6 +195,15 @@ public abstract class AbstractCompanionTask<R extends TaskRecord<V>, V>
             crashed("tick", e);
             return TaskState.FAILED;
         }
+        // 等搜索等得太久、身体又没挪过地方:把身体交回去。等的刻不走期限(见下),导航在等时又算在推进、租约一直续,
+        // 所以一次回不来的搜索(或一圈圈重搜)会让这件活永远不收场,模型的程序跟着卡死
+        if (state == TaskState.RUNNING && searchStalled((nav != null && nav.waiting()) || awaitingSearch)) {
+            stopNav();
+            fail("gave up: the search for a way ran " + SEARCH_WAIT_CAP_SECONDS + " s without the body moving a block. "
+                    + "No way was found from here; go in shorter legs, pick another destination, or dig on purpose "
+                    + "with numen.work.dig", FailureType.NO_PATH);
+            return TaskState.FAILED;
+        }
         // 这一刻身体在等就不算干活:期限往后推一刻(与调度层被生存链抢占时的 freeze 同一原则),
         // 干活的刻数不走。子活在跑时它按自己的期限走,这件活的期限同样冻住
         if (waiting() || child != null) {
@@ -214,6 +229,28 @@ public abstract class AbstractCompanionTask<R extends TaskRecord<V>, V>
     /** 这一刻身体站着等一次后台搜索(找方块、定位)出结论:不算干活,期限不走。每刻要等就每刻调。 */
     protected final void awaitSearch() {
         awaitingSearch = true;
+    }
+
+    /**
+     * 这一刻在等搜索时调:在同一处(没挪出一格)等搜索累计的真实时间超过 {@link #SEARCH_WAIT_CAP_SECONDS} 秒返回 true。
+     * 量真实时间而不是游戏刻:搜索在后台线程上花的是真实时间,刻速率快慢不该改变结论。只累计真在等的那几刻(一刻最多算
+     * 0.2 秒,服务器卡住的那一下不算在她头上);身体挪开一格就从头计。等主人答复不在此列。
+     */
+    private boolean searchStalled(boolean searching) {
+        long now = System.nanoTime();
+        long sinceLast = Math.min(now - searchWaitSeen, 200_000_000L);
+        searchWaitSeen = now;
+        if (!searching) {
+            return false;
+        }
+        Vec3 here = player.position();
+        if (searchWaitAt == null || here.distanceToSqr(searchWaitAt) > 1.0) {
+            searchWaitAt = here;
+            searchWaitNanos = 0;
+            return false;
+        }
+        searchWaitNanos += sinceLast;
+        return searchWaitNanos > SEARCH_WAIT_CAP_SECONDS * 1_000_000_000L;
     }
 
     /** 身体这一刻在等,不在干活。见 {@link #workTicks()}。 */
@@ -476,6 +513,14 @@ public abstract class AbstractCompanionTask<R extends TaskRecord<V>, V>
         return soFar().walked(pos, distanceLeft, Snapshots.flying(player));
     }
 
+    /**
+     * 这件活替自己走过去的那一趟,路上许不许顺手挖、垫。默认不许:开箱子、点方块、点实体这类活不改地形,走过去也不该挖出一条
+     * 地道,按服主的赶路开关走。挖掘与建造本来就是改地形的活,它们覆写成许。
+     */
+    protected boolean walksAlterTerrain() {
+        return false;
+    }
+
     /** 动手的活替自己走路的那个子活;没在走是 null。 */
     private MoveToCompanionTask walker;
 
@@ -486,7 +531,8 @@ public abstract class AbstractCompanionTask<R extends TaskRecord<V>, V>
      */
     protected final TaskResult walkTo(Arrival to) {
         if (walker == null) {
-            walker = new MoveToCompanionTask(player, MoveToTaskRecord.errand(r, player.level().getGameTime(), to));
+            walker = new MoveToCompanionTask(player,
+                    MoveToTaskRecord.errand(r, player.level().getGameTime(), to, walksAlterTerrain()));
         }
         TaskResult done = runChild(walker);
         if (done != null) {
