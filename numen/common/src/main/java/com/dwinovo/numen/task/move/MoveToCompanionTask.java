@@ -15,6 +15,8 @@ import com.dwinovo.numen.nav.NavText;
 import com.dwinovo.numen.nav.Trip;
 import com.dwinovo.numen.nav.Walked;
 import com.dwinovo.numen.nav.Walking;
+import com.dwinovo.numen.nav.WalkingConfig;
+import com.dwinovo.numen.pathing.api.Report;
 import com.dwinovo.numen.pathing.api.Travel;
 import com.dwinovo.numen.pathing.drive.Admission;
 import com.dwinovo.numen.pathing.drive.Lack;
@@ -75,6 +77,20 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
     private int leanTicks;
     private Vec3 leanFrom;
     private int leanStill;
+
+    /**
+     * 原地耗着的判据:身体待在这么多格之内、这一趟又没走完一步也没改一格,累计这么多秒(真实时间)就收场。漂在水面上的身体一直
+     * 上下浮动,导航把它算成"在推进",租约一直续;顶着一段爬不上的岸也是这样。许挖的一趟慢慢挖一格硬方块时身体也不挪,放宽些。
+     */
+    private static final double STUCK_RADIUS = 1.5;
+    private static final long STUCK_SECONDS = 30;
+    private static final long STUCK_SECONDS_ALTERING = 120;
+    /** 耗着的时候离目标不到这么远,就算到了:目标是水里的一格时身体浮在里面,导航不认它站稳。 */
+    private static final double ARRIVED_IN_PLACE = 1.0;
+    private Vec3 stuckAt;
+    private int stuckSignature = -1;
+    private long stuckNanos;
+    private long stuckChecked = System.nanoTime();
 
     public MoveToCompanionTask(NumenPlayer player, MoveToTaskRecord record) {
         super(player, record);
@@ -188,6 +204,20 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
         if (leaning) {
             return lean();
         }
+        if (r.travel == Travel.WALK && stuckInPlace()) {
+            double left = left();
+            if (left <= ARRIVED_IN_PLACE) {
+                // 身体就在目标那一格里(浮在水里站不稳):这就是到了
+                return TaskState.SUCCESS;
+            }
+            stopNav();
+            fail("gave up: stayed within " + STUCK_RADIUS + " blocks of " + here(player.blockPosition().getY()) + " for "
+                    + stuckSeconds() + " s without finishing a step, " + String.format("%.1f", left) + " blocks from "
+                    + r.arrival.to().words() + ". The body can't get on from here (floating in water, or pushing at a bank it "
+                    + "can't climb); walk to a spot on dry ground nearby first, or pick another destination.",
+                    FailureType.BOXED_IN);
+            return TaskState.FAILED;
+        }
         if (nav.progressing()) {
             renewLease();
         }
@@ -204,6 +234,38 @@ public final class MoveToCompanionTask extends AbstractCompanionTask<MoveToTaskR
                 yield TaskState.FAILED;
             }
         };
+    }
+
+    /** 许挖的一趟给得宽,见 {@link #STUCK_SECONDS_ALTERING}。 */
+    private long stuckSeconds() {
+        return r.alters || WalkingConfig.travelDig() ? STUCK_SECONDS_ALTERING : STUCK_SECONDS;
+    }
+
+    /**
+     * 这一趟是不是在原地耗着。一秒看一次(行程账要现拼,不必每刻拼):身体挪出了 {@link #STUCK_RADIUS} 格、走完了一步、改了一格、
+     * 或正停着等主人答复,就从头计;否则累计真实时间(一次最多算两秒,服务器卡住的那一下不算在她头上)。
+     */
+    private boolean stuckInPlace() {
+        long now = System.nanoTime();
+        long since = now - stuckChecked;
+        if (since < 1_000_000_000L) {
+            return false;
+        }
+        stuckChecked = now;
+        int signature = 0;
+        for (Report report : nav.reports()) {
+            signature += report.ledger().steps() + report.ledger().entries().size();
+        }
+        Vec3 here = player.position();
+        if (stuckAt == null || here.distanceToSqr(stuckAt) > STUCK_RADIUS * STUCK_RADIUS || signature != stuckSignature
+                || !nav.consentNeeded().isEmpty()) {
+            stuckAt = here;
+            stuckSignature = signature;
+            stuckNanos = 0;
+            return false;
+        }
+        stuckNanos += Math.min(since, 2_000_000_000L);
+        return stuckNanos > stuckSeconds() * 1_000_000_000L;
     }
 
     /**
